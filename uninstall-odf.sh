@@ -5,7 +5,9 @@
 # Covers the full procedure:
 #   - uninstall annotations (cleanup-policy, mode)
 #   - user PVC / OBC / volume snapshot cleanup
-#   - monitoring stack, image registry, cluster logging dependencies
+#   - monitoring stack, cluster logging, and image registry dependencies (the
+#     script prompts before deleting the image registry PVC, which may sit on
+#     a non-ODF storageclass)
 #   - StorageCluster deletion (storagesystem for <= 4.18, storagecluster for >= 4.19)
 #   - NooBaa allowNoobaaDeletion + CNPG Postgres cluster blockers
 #   - finalizer removal (mon, mon-endpoints, ocs-client-operator-config, noobaa,
@@ -38,6 +40,12 @@ run() {
 confirm() {
   read -r -p "$1 [y/N] " ans
   [[ "$ans" =~ ^[Yy]$ ]] || { echo "Aborted."; exit 1; }
+}
+
+# Non-fatal yes/no: returns true on yes, false on anything else (incl. EOF).
+ask() {
+  read -r -p "$1 [y/N] " ans
+  [[ "$ans" =~ ^[Yy]$ ]]
 }
 
 [[ "${1:-}" == "--dry-run" ]] && DRY_RUN=true
@@ -107,12 +115,27 @@ fi
 # ---------------------------------------------------------------------------
 log "4. Remove image registry dependency (if any)"
 if ! $DRY_RUN; then
-  REG_PVC=$(oc get configs.imageregistry.operator.openshift.io cluster -o jsonpath='{.spec.storage.pvc.claim}' 2>/dev/null)
+  REG_NS="$(oc get configs.imageregistry.operator.openshift.io cluster -o jsonpath='{.spec.storage.pvc.namespace}' 2>/dev/null)"
+  [[ -n "$REG_NS" ]] || REG_NS="openshift-image-registry"
+  REG_PVC="$(oc get configs.imageregistry.operator.openshift.io cluster -o jsonpath='{.spec.storage.pvc.claim}' 2>/dev/null)"
   if [[ -n "$REG_PVC" ]]; then
-    warn "image registry uses ODF PVC $REG_PVC - switching to emptyDir and deleting the PVC."
-    oc patch configs.imageregistry.operator.openshift.io cluster --type merge \
-      -p '{"spec":{"storage":{"emptyDir":{}},"managementState":"Managed"}}'
-    run oc delete pvc "$REG_PVC" -n openshift-image-registry --wait=true --timeout=5m
+    REG_SC="$(oc get pvc "$REG_PVC" -n "$REG_NS" -o jsonpath='{.spec.storageClassName}' 2>/dev/null)"
+    if [[ "${REG_SC:-}" == *ceph* || "${REG_SC:-}" == *noobaa* ]]; then
+      echo "  image registry PVC $REG_NS/$REG_PVC is on ODF storageclass ${REG_SC:-<unset>}."
+    else
+      echo "  image registry PVC $REG_NS/$REG_PVC is on storageclass ${REG_SC:-<unset>}, which is NOT managed by ODF."
+    fi
+    if ask "Delete image registry PVC $REG_NS/$REG_PVC and switch the registry to emptyDir? All images stored in the registry will be lost."; then
+      oc patch configs.imageregistry.operator.openshift.io cluster --type merge \
+        -p '{"spec":{"storage":{"emptyDir":{}},"managementState":"Managed"}}'
+      run oc delete pvc "$REG_PVC" -n "$REG_NS" --wait=true --timeout=5m
+    else
+      warn "left image registry PVC $REG_NS/$REG_PVC (storageclass ${REG_SC:-<unset>}) in place."
+      if [[ "${REG_SC:-}" == *ceph* || "${REG_SC:-}" == *noobaa* ]]; then
+        warn "it is on an ODF storageclass and will be orphaned (Released PV) once ODF is removed;"
+        warn "re-point the registry off ODF storage before reinstalling ODF."
+      fi
+    fi
   fi
 fi
 

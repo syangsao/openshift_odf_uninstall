@@ -14,8 +14,10 @@ Foundation in Internal mode"*.
    (`cleanup-policy=delete`, `mode=forced`).
 3. Deletes user PVCs / OBCs / volume snapshots provisioned on ODF storageclasses
    (internal NooBaa PVCs are skipped — forced mode handles them).
-4. Removes monitoring stack, image registry, and cluster logging dependencies on
-   ODF if present (registry is switched to `emptyDir` first).
+4. Removes monitoring stack and cluster logging dependencies on ODF if present.
+   For the image registry, it shows the registry PVC's storageclass and asks
+   before deleting the PVC and switching the registry to `emptyDir` - the PVC
+   may live on a non-ODF storageclass you want to keep.
 5. Patches NooBaa with `cleanupPolicy.allowNoobaaDeletion: true` and deletes any
    CNPG Postgres cluster (`clusters.postgresql.cnpg.noobaa.io`) that blocks
    NooBaa initialization.
