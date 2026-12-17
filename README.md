@@ -1,8 +1,8 @@
 # openshift_odf_uninstall
 
 Clean uninstall of OpenShift Data Foundation (ODF, internal mode) on any
-OpenShift cluster, based on Red Hat KCS *"Uninstalling OpenShift Data
-Foundation in Internal mode"*.
+OpenShift cluster, created from [Red Hat Knowledgebase article 6525111](https://access.redhat.com/articles/6525111),
+*"Uninstalling OpenShift Data Foundation in Internal mode"*.
 
 ## What it does
 
